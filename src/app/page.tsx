@@ -1,65 +1,246 @@
-import Image from "next/image";
+"use client";
+
+import { useRef, useState, useEffect, FormEvent } from "react";
+import ReactMarkdown from "react-markdown";
+import { PERSONAS, type PersonaId, type ChatTurn } from "@/lib/personas";
+import { MAX_RECENT_TURNS } from "@/lib/context";
+
+interface ConversationState {
+  messages: ChatTurn[];
+  summary: string | null;
+  summarizedUpTo: number;
+}
+
+function emptyConversation(): ConversationState {
+  return { messages: [], summary: null, summarizedUpTo: 0 };
+}
 
 export default function Home() {
+  const [personaId, setPersonaId] = useState<PersonaId>("hitesh");
+  const [conversations, setConversations] = useState<
+    Record<PersonaId, ConversationState>
+  >({
+    hitesh: emptyConversation(),
+    piyush: emptyConversation(),
+  });
+  const [input, setInput] = useState("");
+  const [isStreaming, setIsStreaming] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  const persona = PERSONAS[personaId];
+  const conversation = conversations[personaId];
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [conversation.messages, isStreaming]);
+
+  function updateConversation(
+    id: PersonaId,
+    updater: (prev: ConversationState) => ConversationState
+  ) {
+    setConversations((prev) => ({ ...prev, [id]: updater(prev[id]) }));
+  }
+
+  async function maybeFoldSummary(id: PersonaId, messages: ChatTurn[]) {
+    const windowStart = Math.max(0, messages.length - MAX_RECENT_TURNS);
+    const current = conversations[id];
+    if (windowStart <= current.summarizedUpTo) return;
+
+    const turnsToFold = messages.slice(current.summarizedUpTo, windowStart);
+    try {
+      const res = await fetch("/api/summarize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          previousSummary: current.summary,
+          turnsToFold,
+        }),
+      });
+      const data = await res.json();
+      updateConversation(id, (prev) => ({
+        ...prev,
+        summary: data.summary ?? prev.summary,
+        summarizedUpTo: windowStart,
+      }));
+    } catch {
+      // Non-fatal: worst case the next request keeps a slightly larger window.
+    }
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    const text = input.trim();
+    if (!text || isStreaming) return;
+
+    const userTurn: ChatTurn = { role: "user", content: text };
+    const activeId = personaId;
+    const messagesAfterUser = [...conversations[activeId].messages, userTurn];
+
+    updateConversation(activeId, (prev) => ({
+      ...prev,
+      messages: messagesAfterUser,
+    }));
+    setInput("");
+    setIsStreaming(true);
+
+    const recentMessages = messagesAfterUser.slice(-MAX_RECENT_TURNS);
+
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          personaId: activeId,
+          summary: conversations[activeId].summary,
+          recentMessages,
+        }),
+      });
+
+      if (!res.body) throw new Error("No response body");
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let assistantText = "";
+
+      updateConversation(activeId, (prev) => ({
+        ...prev,
+        messages: [...prev.messages, { role: "assistant", content: "" }],
+      }));
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        assistantText += decoder.decode(value, { stream: true });
+        const snapshot = assistantText;
+        updateConversation(activeId, (prev) => {
+          const next = [...prev.messages];
+          next[next.length - 1] = { role: "assistant", content: snapshot };
+          return { ...prev, messages: next };
+        });
+      }
+
+      const finalMessages = [
+        ...messagesAfterUser,
+        { role: "assistant" as const, content: assistantText },
+      ];
+      await maybeFoldSummary(activeId, finalMessages);
+    } catch {
+      updateConversation(activeId, (prev) => ({
+        ...prev,
+        messages: [
+          ...prev.messages,
+          {
+            role: "assistant",
+            content:
+              "Arre yaar, kuch gadbad ho gayi request mein. Check the server console / API key and try again.",
+          },
+        ],
+      }));
+    } finally {
+      setIsStreaming(false);
+    }
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="flex flex-col flex-1 h-screen bg-zinc-50 dark:bg-zinc-950">
+      <header className="border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+        <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
+          <div>
+            <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">
+              Persona AI
+            </h1>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Chat with an AI simulation of a Chai aur Code instructor
+            </p>
+          </div>
+          <div className="flex gap-1 rounded-full bg-zinc-100 dark:bg-zinc-800 p-1">
+            {(Object.values(PERSONAS)).map((p) => (
+              <button
+                key={p.id}
+                onClick={() => setPersonaId(p.id)}
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
+                  personaId === p.id
+                    ? "bg-white dark:bg-zinc-950 shadow text-zinc-900 dark:text-zinc-50"
+                    : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                }`}
+              >
+                <span>{p.avatarEmoji}</span>
+                {p.name.split(" ")[0]}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+      </header>
+
+      <main className="flex-1 overflow-y-auto">
+        <div className="max-w-3xl mx-auto px-4 py-6 flex flex-col gap-4">
+          {conversation.messages.length === 0 && (
+            <div className="flex flex-col items-center justify-center text-center py-20 gap-3">
+              <span className="text-4xl">{persona.avatarEmoji}</span>
+              <p className="text-zinc-500 dark:text-zinc-400 max-w-sm">
+                {persona.greeting}
+              </p>
+            </div>
+          )}
+
+          {conversation.messages.map((m, i) => (
+            <div
+              key={i}
+              className={`flex gap-3 ${
+                m.role === "user" ? "flex-row-reverse" : "flex-row"
+              }`}
+            >
+              <div
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-base"
+                style={{
+                  background: m.role === "assistant" ? persona.accent : "#e4e4e7",
+                }}
+              >
+                {m.role === "assistant" ? persona.avatarEmoji : "🙂"}
+              </div>
+              <div
+                className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                  m.role === "user"
+                    ? "bg-zinc-900 text-zinc-50 dark:bg-zinc-100 dark:text-zinc-900"
+                    : "bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-100"
+                }`}
+              >
+                {m.role === "assistant" ? (
+                  <div className="prose-chat">
+                    <ReactMarkdown>{m.content || "…"}</ReactMarkdown>
+                  </div>
+                ) : (
+                  <p className="whitespace-pre-wrap">{m.content}</p>
+                )}
+              </div>
+            </div>
+          ))}
+          <div ref={bottomRef} />
         </div>
       </main>
+
+      <form
+        onSubmit={handleSubmit}
+        className="border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900"
+      >
+        <div className="max-w-3xl mx-auto px-4 py-3 flex gap-2">
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder={`Message ${persona.name}...`}
+            className="flex-1 rounded-full border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-4 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-offset-2 dark:focus:ring-offset-zinc-900"
+            style={{ ["--tw-ring-color" as string]: persona.accent }}
+            disabled={isStreaming}
+          />
+          <button
+            type="submit"
+            disabled={isStreaming || !input.trim()}
+            className="rounded-full px-5 py-2.5 text-sm font-medium text-white disabled:opacity-40"
+            style={{ background: persona.accent }}
+          >
+            {isStreaming ? "..." : "Send"}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

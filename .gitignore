@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# raw persona source transcripts (third-party YouTube content — kept local only,
+# not redistributed in the public repo; see docs/PERSONA_DATA.md for the process)
+persona-data/
