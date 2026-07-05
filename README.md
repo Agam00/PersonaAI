@@ -3,7 +3,7 @@
 An AI-powered chat app that simulates conversations with **Hitesh Choudhary** or
 **Piyush Garg** (Chai aur Code), reflecting each instructor's real speaking style,
 teaching approach, and personality — built with Next.js, TypeScript, Tailwind CSS,
-and the OpenAI API.
+and the Mistral API.
 
 > This is an educational fan project for a GenAI cohort assignment. It is an AI
 > simulation of each person's public teaching persona, not the real person.
@@ -21,7 +21,7 @@ and the OpenAI API.
 
 - **Next.js 16** (App Router) + **TypeScript**
 - **Tailwind CSS 4**
-- **OpenAI API** (`gpt-4o-mini`) via the official `openai` SDK, streamed to the client
+- **Mistral API** (`mistral-small-latest`) via the OpenAI-compatible SDK, streamed to the client
 - No database — conversation state lives in the browser tab (React state)
 
 ## Project structure
@@ -46,15 +46,15 @@ docs/
 
 ## Setup & run locally
 
-**Prerequisites:** Node.js 18+, an OpenAI API key.
+**Prerequisites:** Node.js 18+, a Mistral API key.
 
 ```bash
 # 1. Install dependencies
 npm install
 
-# 2. Add your OpenAI key
-cp .env.example .env.local
-# then edit .env.local and set OPENAI_API_KEY=sk-...
+# 2. Add your Mistral key
+# create .env.local and set:
+# MISTRAL_API_KEY=your-key-here
 
 # 3. Run the dev server
 npm run dev
@@ -74,7 +74,7 @@ npm start
 
 The app is a standard Next.js app with two serverless route handlers
 (`/api/chat`, `/api/summarize`) — it deploys to Vercel with zero config. Just
-set the `OPENAI_API_KEY` environment variable in your hosting provider's
+set the `MISTRAL_API_KEY` environment variable in your hosting provider's
 dashboard (do not commit it).
 
 ## How it works, in short

@@ -1,12 +1,10 @@
-import OpenAI from "openai";
 import { NextRequest } from "next/server";
 import { getPersona } from "@/lib/personas";
 import { buildMessages, type OpenAIMessage } from "@/lib/context";
+import { createMistralClient, MISTRAL_CHAT_MODEL } from "@/lib/mistral";
 import type { ChatTurn } from "@/lib/personas";
 
 export const runtime = "nodejs";
-
-const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 interface ChatRequestBody {
   personaId: string;
@@ -15,12 +13,14 @@ interface ChatRequestBody {
 }
 
 export async function POST(req: NextRequest) {
-  if (!process.env.OPENAI_API_KEY) {
+  if (!process.env.MISTRAL_API_KEY) {
     return new Response(
-      JSON.stringify({ error: "OPENAI_API_KEY is not configured on the server." }),
+      JSON.stringify({ error: "MISTRAL_API_KEY is not configured on the server." }),
       { status: 500, headers: { "Content-Type": "application/json" } }
     );
   }
+
+  const client = createMistralClient(process.env.MISTRAL_API_KEY);
 
   const body = (await req.json()) as ChatRequestBody;
   const persona = getPersona(body.personaId);
@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
   );
 
   const completion = await client.chat.completions.create({
-    model: "gpt-4o-mini",
+    model: MISTRAL_CHAT_MODEL,
     messages,
     temperature: 0.8,
     stream: true,
